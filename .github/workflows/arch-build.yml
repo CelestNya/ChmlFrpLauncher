@@ -41,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           pacman -Syu --noconfirm --needed \
-            git rust nodejs pnpm go \
+            git rust nodejs npm pnpm go \
             webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg openssl
 
       - name: Checkout
