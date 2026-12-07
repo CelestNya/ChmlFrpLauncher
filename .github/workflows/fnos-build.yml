@@ -103,7 +103,7 @@ jobs:
           (cd "$RUNNER_TEMP" && sha256sum -c "$asset.sha256")
           tar xJf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP"
           install "$RUNNER_TEMP/cargo-zigbuild-x86_64-unknown-linux-gnu/cargo-zigbuild" "$HOME/.cargo/bin/cargo-zigbuild"
-          cargo zigbuild --version
+          cargo zigbuild --help >/dev/null
 
       # 官方 fnpack 打包工具（build-fpk.sh 内部也有自动下载兜底）
       - name: Setup fnpack
