@@ -1,43 +1,26 @@
 name: fnOS Build
 
 # 构建 ChmlFrp fnOS 版 .fpk（分支矩阵拓扑，2026-08-15）。
-# 组合模型：main（src 0 侵入）+ adapter/<ver> 分支（fnos-api 契约）+ patch 分支（业务实现）。
-# src 基线由 adapter manifest 声明的 upstream.ref 确定（「src 根据 adapter 版本确定」）。
+# fnOS 构建直接使用已合并上游的源码；平台差异由 __FNOS__、UI 配置与 shim 隔离。
 #
 # 触发：
-#   - workflow_dispatch：选 adapter 分支 + patch 分支 + 架构（版本矩阵构建）
-#   - push main：默认组合（adapter/v0.7.5 + patch）回归构建
-#   - push patch 分支：patch 业务变更 → 组合验证构建（patch 依赖校验 CI 化）
-#   - push 联合号 tag（v<app>-<patchSetVersion>，如 v0.7.5-1.5.2）：发版。
-#     触发 pattern `v*-*` 按「带连字符」隔离：上游 v* tags（v0.7.5）无连字符，
-#     天然不相交；fork 不构建桌面版（release.yml 触发已关），latest 只有 fnOS release。
+#   - pull_request / push main：验证当前集成源码的 x86_64 与 aarch64 产物
+#   - workflow_dispatch：手动构建两个架构
+#   - push 联合号 tag（v<app>-<patchSetVersion>，如 v0.8.0-2.0.1）：发版。
+#     触发 pattern `v*-*` 按「带连字符」隔离：上游 v* tags 无连字符，
+#     天然不相交；桌面 release 仅手动触发，自动发布只由 fnOS 工作流负责。
 #     发版 tag 指向 main 的组合快照 commit（2026-08-17 机制），构建直接用快照不组合。
 #
-# 流程：组合 checkout → 0 侵入验证（src == adapter 声明的上游 ref）→ patch 依赖校验
-#      （requires.api ≤ adapter apiVersion）→ apply-patches → build-fpk
-# 桌面版 workflow（release.yml）：fork 不构建桌面版（2026-08-16 用户决策），push 触发已关闭。
+# 流程：验证 adapter 命令面和 UI 契约 → 生成 fnOS UI 配置 → build-fpk。
+# 桌面版 workflow（release.yml）仅手动触发，避免抢占 fnOS 的 Latest release。
 
 on:
   push:
-    branches: [main, patch]
+    branches: [main]
     tags: ["v*-*"]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      adapter:
-        description: adapter 分支（决定 src 基线 + API 契约版本；如 adapter/v0.7.5）
-        type: string
-        default: adapter/v0.7.5
-      patch:
-        description: patch 分支（fnOS 业务实现；如 patch / patch-experimental）
-        type: string
-        default: patch
-      arch:
-        description: 目标架构
-        type: choice
-        options:
-          - x86_64
-          - aarch64
-        default: x86_64
 
 # D4：最小权限——构建只需读仓库；attach-bundles 单独声明 write（上传 release asset）
 permissions:
@@ -52,63 +35,11 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86_64, aarch64]
-    # aarch64 musl 链接器（musl.cc 工具链；x86_64 不使用，无副作用）
-    env:
-      CC_aarch64_unknown_linux_musl: "aarch64-linux-musl-gcc"
-      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: "aarch64-linux-musl-gcc"
-
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      # 组合：从 adapter/patch 分支拉对应目录进工作区（分支矩阵核心）
-      # 非 tag 触发（push main / push patch / dispatch）：组合最新分支回归
-      # tag 触发（发版）：checkout 即 main 的组合快照（发版提交含 fnos 目录），
-      #   跳过组合——release 产物必须与 tag 指向的快照一致，不拉最新分支
-      - name: Compose adapter + patch branches
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        run: |
-          set -euo pipefail
-          ADAPTER="${{ github.event.inputs.adapter || 'adapter/v0.7.5' }}"
-          PATCH="${{ github.event.inputs.patch || 'patch' }}"
-          echo "组合: adapter=$ADAPTER + patch=$PATCH"
-          git fetch origin "$ADAPTER" "$PATCH"
-          git checkout "origin/$ADAPTER" -- fnos-api/
-          git checkout "origin/$PATCH" -- fnos-pack/ fnos-daemon/ fnos-shim/
-
-          # src 基线由 adapter 声明的 upstream.ref 确定
-          SRC_REF=$(python3 -c "import json; print(json.load(open('fnos-api/adapters/v0.7.5/manifest.json'))['upstream']['ref'])")
-          echo "adapter 声明 src 基线: $SRC_REF"
-          git remote add upstream https://github.com/TechCat-Team/ChmlFrpLauncher.git 2>/dev/null || true
-          git fetch upstream "refs/tags/$SRC_REF:refs/remotes/upstream/$SRC_REF"
-
-          # 0 侵入不变式：main 的 src/ 必须与 adapter 声明的上游 ref 一致
-          if ! git diff --quiet "upstream/$SRC_REF" -- src/; then
-            echo "❌ main 的 src/ 与 adapter 声明的上游 $SRC_REF 不一致（0 侵入被破坏）" >&2
-            exit 1
-          fi
-          echo "✅ 0 侵入验证通过（src == upstream/$SRC_REF）"
-
-      # tag 触发（发版）：验证组合快照完整性（fnos 目录齐全）+ 0 侵入（防快照误动 src）
-      - name: Verify snapshot completeness (tag build)
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        run: |
-          set -euo pipefail
-          for f in fnos-api/adapters/v0.7.5/manifest.json fnos-api/adapters/v0.7.5/ui-crop.patch \
-                   fnos-pack/patches/fnos-feature-patch.patch fnos-pack/patches/manifest.json \
-                   fnos-daemon/Cargo.toml fnos-shim/build-shim.mjs; do
-            [ -e "$f" ] || { echo "❌ 发版快照缺 $f（组合未完整提交）" >&2; exit 1; }
-          done
-          SRC_REF=$(python3 -c "import json; print(json.load(open('fnos-api/adapters/v0.7.5/manifest.json'))['upstream']['ref'])")
-          git remote add upstream https://github.com/TechCat-Team/ChmlFrpLauncher.git 2>/dev/null || true
-          git fetch upstream "refs/tags/$SRC_REF:refs/remotes/upstream/$SRC_REF"
-          if ! git diff --quiet "upstream/$SRC_REF" -- src/; then
-            echo "❌ 快照的 src/ 与上游 $SRC_REF 不一致（发版提交误动 src）" >&2
-            exit 1
-          fi
-          echo "✅ 快照完整（fnos 目录齐全 + src 0 侵入），直接构建"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -121,8 +52,7 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      # patch 依赖校验 CI 化：requires.api ≤ adapter apiVersion + 命令面/uiConfig 覆盖
-      # （放在 Setup Node 之后：verify 的生成对比分支需要 node）
+      # 校验 fnOS 命令/API 覆盖及 UI 配置契约。
       - name: Verify adapter coverage & patch deps
         run: |
           bash fnos-api/verify-adapter.sh
@@ -130,7 +60,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-unknown-linux-gnu
+          targets: aarch64-unknown-linux-musl
 
       - name: Cache Cargo
         uses: actions/cache@v4
@@ -151,29 +81,29 @@ jobs:
             musl-tools \
             pkg-config \
             patch \
-            python3-pil
+            python3-pil \
+            python3-pip \
+            python3-venv \
+            xz-utils
 
-      # aarch64 musl 交叉链接器：zig cc（zig 自带 musl libc，GitHub release 下载稳定；
-      # musl.cc 预编译工具链在 runner 上超时）。apt 的 gcc-aarch64-linux-gnu 是 gnu 交叉，
-      # 不满足 daemon 的 musl 静态编译要求（fnOS glibc 2.36）。
-      - name: Cache aarch64 musl toolchain
-        if: matrix.arch == 'aarch64'
-        id: musl-cache
-        uses: actions/cache@v4
-        with:
-          path: /tmp/aarch64-linux-musl-cross
-          key: musl-cross-aarch64-v0.0.1
-
-      - name: Setup aarch64 musl toolchain
+      - name: Setup Zig + cargo-zigbuild
         if: matrix.arch == 'aarch64'
         run: |
-          if [ ! -x /tmp/aarch64-linux-musl-cross/bin/aarch64-linux-musl-gcc ]; then
-            curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 15 -o /tmp/aarch64-musl.tgz \
-              https://github.com/musl-cc/musl.cc/releases/download/v0.0.1/aarch64-linux-musl-cross.tgz
-            tar xzf /tmp/aarch64-musl.tgz -C /tmp
-          fi
-          /tmp/aarch64-linux-musl-cross/bin/aarch64-linux-musl-gcc --version | head -1
-          echo "/tmp/aarch64-linux-musl-cross/bin" >> "$GITHUB_PATH"
+          python3 -m venv /tmp/zig-env
+          /tmp/zig-env/bin/python -m pip install --disable-pip-version-check ziglang==0.14.1
+          zig_bin=$(/tmp/zig-env/bin/python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).with_name("zig"))')
+          ln -sf "$zig_bin" /tmp/zig
+          echo "/tmp" >> "$GITHUB_PATH"
+
+          version=0.24.1
+          asset="cargo-zigbuild-x86_64-unknown-linux-gnu.tar.xz"
+          base="https://github.com/rust-cross/cargo-zigbuild/releases/download/v${version}"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$asset" "$base/$asset"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$asset.sha256" "$base/$asset.sha256"
+          (cd "$RUNNER_TEMP" && sha256sum -c "$asset.sha256")
+          tar xJf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP"
+          install "$RUNNER_TEMP/cargo-zigbuild-x86_64-unknown-linux-gnu/cargo-zigbuild" "$HOME/.cargo/bin/cargo-zigbuild"
+          cargo zigbuild --help >/dev/null
 
       # 官方 fnpack 打包工具（build-fpk.sh 内部也有自动下载兜底）
       - name: Setup fnpack
@@ -182,17 +112,19 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      # apply-patches.sh 产出 dist-fnos/（patch + tsc + vite build + shim 注入）
-      - name: Build frontend (patch + shim)
+      # 生成 fnOS 配置并产出 dist-fnos/（tsc + vite build + shim 注入）
+      - name: Build frontend (fnOS config + shim)
         run: |
           bash fnos-pack/apply-patches.sh
 
       - name: Build .fpk + update bundle
         run: |
-          bash fnos-pack/build-fpk.sh --arch ${{ matrix.arch }} --skip-frontend --bundle
+          if [ "${{ matrix.arch }}" = "aarch64" ]; then
+            bash fnos-pack/build-fpk.sh --arch "${{ matrix.arch }}" --skip-frontend --bundle --zigbuild
+          else
+            bash fnos-pack/build-fpk.sh --arch "${{ matrix.arch }}" --skip-frontend --bundle
+          fi
 
-      # 产物真实性验证：fpk（gzip→tar）必须含 manifest + app.tgz，app.tgz 内含 daemon + dist
-      # （防「构建成功但包不完整」；daemon 静态链接在 build-fpk.sh 内已强制）
       # 产物真实性验证：fpk（gzip→tar）必须含 manifest + app.tgz，app.tgz 内含 daemon + dist
       # （防「构建成功但包不完整」；daemon 静态链接在 build-fpk.sh 内已强制）
       # ⚠️ 不用 pipefail：grep -q 提前关闭管道会让 tar SIGPIPE(141) 误判失败

@@ -1,4 +1,5 @@
-import { Download, Clock, Sparkles } from "lucide-react";
+import type { ReactNode } from "react";
+import { AlertTriangle, Download, Clock, Sparkles } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -20,13 +21,45 @@ interface UpdateDialogProps {
   body?: string;
   isDownloading?: boolean;
   downloadProgress?: number;
+  stage?: string;
+  error?: string;
 }
 
-function renderMarkdown(text: string): string {
-  if (!text) return "";
+function stageText(stage: string | undefined): string {
+  switch (stage) {
+    case "connecting":
+      return "正在连接下载源…";
+    case "verifying":
+      return "正在校验更新包…";
+    case "applying":
+      return "正在应用更新，服务即将重启…";
+    default:
+      return "正在下载更新...";
+  }
+}
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*.*?\*\*)/g);
+
+  return parts
+    .filter(Boolean)
+    .map((part, index) =>
+      part.startsWith("**") && part.endsWith("**") ? (
+        <strong key={`${part}-${index}`} className="font-semibold text-foreground">
+          {part.slice(2, -2)}
+        </strong>
+      ) : (
+        part
+      ),
+    );
+}
+
+function renderMarkdown(text: string): ReactNode {
+  if (!text) return null;
 
   const lines = text.split("\n");
-  const result: string[] = [];
+  const result: ReactNode[] = [];
+  let listItems: ReactNode[] = [];
   let inList = false;
 
   for (let i = 0; i < lines.length; i++) {
@@ -35,7 +68,12 @@ function renderMarkdown(text: string): string {
 
     if (trimmedLine === "") {
       if (inList) {
-        result.push("</ul>");
+        result.push(
+          <ul key={`list-${i}`} className="list-none space-y-1.5 my-2">
+            {listItems}
+          </ul>,
+        );
+        listItems = [];
         inList = false;
       }
       continue;
@@ -43,7 +81,12 @@ function renderMarkdown(text: string): string {
 
     if (trimmedLine.startsWith("### ")) {
       if (inList) {
-        result.push("</ul>");
+        result.push(
+          <ul key={`list-${i}`} className="list-none space-y-1.5 my-2">
+            {listItems}
+          </ul>,
+        );
+        listItems = [];
         inList = false;
       }
       const content = trimmedLine.substring(4);
@@ -53,11 +96,22 @@ function renderMarkdown(text: string): string {
       const emoji = emojiMatch ? emojiMatch[0] : "";
       const text = emoji ? content.substring(emoji.length).trim() : content;
       result.push(
-        `<h3 class='text-sm font-semibold mt-3 mb-2 text-foreground flex items-center gap-2'><span>${emoji}</span><span>${text}</span></h3>`,
+        <h3
+          key={`h3-${i}`}
+          className="text-sm font-semibold mt-3 mb-2 text-foreground flex items-center gap-2"
+        >
+          <span>{emoji}</span>
+          <span>{text}</span>
+        </h3>,
       );
     } else if (trimmedLine.startsWith("## ")) {
       if (inList) {
-        result.push("</ul>");
+        result.push(
+          <ul key={`list-${i}`} className="list-none space-y-1.5 my-2">
+            {listItems}
+          </ul>,
+        );
+        listItems = [];
         inList = false;
       }
       const content = trimmedLine.substring(3);
@@ -67,50 +121,71 @@ function renderMarkdown(text: string): string {
       const emoji = emojiMatch ? emojiMatch[0] : "";
       const text = emoji ? content.substring(emoji.length).trim() : content;
       result.push(
-        `<h2 class='text-base font-semibold mt-3 mb-2 text-foreground flex items-center gap-2'><span>${emoji}</span><span>${text}</span></h2>`,
+        <h2
+          key={`h2-${i}`}
+          className="text-base font-semibold mt-3 mb-2 text-foreground flex items-center gap-2"
+        >
+          <span>{emoji}</span>
+          <span>{text}</span>
+        </h2>,
       );
     } else if (trimmedLine.startsWith("# ")) {
       if (inList) {
-        result.push("</ul>");
+        result.push(
+          <ul key={`list-${i}`} className="list-none space-y-1.5 my-2">
+            {listItems}
+          </ul>,
+        );
+        listItems = [];
         inList = false;
       }
       const content = trimmedLine.substring(2);
       result.push(
-        `<h1 class='text-lg font-semibold mt-3 mb-2 text-foreground'>${content}</h1>`,
+        <h1 key={`h1-${i}`} className="text-lg font-semibold mt-3 mb-2 text-foreground">
+          {content}
+        </h1>,
       );
     } else if (trimmedLine.startsWith("- ") || trimmedLine.startsWith("* ")) {
       if (!inList) {
-        result.push("<ul class='list-none space-y-1.5 my-2'>");
         inList = true;
       }
       const content = trimmedLine.substring(2);
-      const processedContent = content.replace(
-        /\*\*(.*?)\*\*/g,
-        "<strong class='font-semibold text-foreground'>$1</strong>",
-      );
-      result.push(
-        `<li class='text-sm text-muted-foreground leading-relaxed flex items-start gap-2'><span class='text-primary mt-0.5'>•</span><span class='flex-1'>${processedContent}</span></li>`,
+      listItems.push(
+        <li
+          key={`li-${i}`}
+          className="text-sm text-muted-foreground leading-relaxed flex items-start gap-2"
+        >
+          <span className="text-primary mt-0.5">•</span>
+          <span className="flex-1">{renderInlineMarkdown(content)}</span>
+        </li>,
       );
     } else {
       if (inList) {
-        result.push("</ul>");
+        result.push(
+          <ul key={`list-${i}`} className="list-none space-y-1.5 my-2">
+            {listItems}
+          </ul>,
+        );
+        listItems = [];
         inList = false;
       }
-      const processedLine = trimmedLine.replace(
-        /\*\*(.*?)\*\*/g,
-        "<strong class='font-semibold text-foreground'>$1</strong>",
-      );
       result.push(
-        `<p class='text-sm text-muted-foreground mb-1 leading-relaxed'>${processedLine}</p>`,
+        <p key={`p-${i}`} className="text-sm text-muted-foreground mb-1 leading-relaxed">
+          {renderInlineMarkdown(trimmedLine)}
+        </p>,
       );
     }
   }
 
   if (inList) {
-    result.push("</ul>");
+    result.push(
+      <ul key="list-final" className="list-none space-y-1.5 my-2">
+        {listItems}
+      </ul>,
+    );
   }
 
-  return result.join("");
+  return <>{result}</>;
 }
 
 export function UpdateDialog({
@@ -122,8 +197,13 @@ export function UpdateDialog({
   body,
   isDownloading = false,
   downloadProgress = 0,
+  stage,
+  error,
 }: UpdateDialogProps) {
   const markdownContent = body ? renderMarkdown(body) : "";
+  const displayProgress =
+    stage === "verifying" || stage === "applying" ? 100 : downloadProgress;
+  const showRetry = !isDownloading && !!error;
 
   return (
     <Dialog
@@ -143,7 +223,8 @@ export function UpdateDialog({
                     <Sparkles className="w-5 h-5 text-primary" />
                     <span>发现新版本</span>
                   </DialogTitle>
-                  <DialogDescription className="space-y-2">
+                  <div className="space-y-2">
+                    <DialogDescription>新版本已准备好安装。Windows 安装更新时会停止正在运行的隧道。</DialogDescription>
                     <div className="flex items-center gap-2 flex-wrap">
                       <Badge
                         variant="secondary"
@@ -164,7 +245,7 @@ export function UpdateDialog({
                         </div>
                       )}
                     </div>
-                  </DialogDescription>
+                  </div>
                 </div>
               </div>
             </DialogHeader>
@@ -173,10 +254,9 @@ export function UpdateDialog({
           {markdownContent && (
             <div className="px-6 py-4 flex-1 min-h-0 overflow-hidden">
               <ScrollArea className="h-full pr-4">
-                <div
-                  className="prose prose-sm dark:prose-invert max-w-none update-content"
-                  dangerouslySetInnerHTML={{ __html: markdownContent }}
-                />
+                <div className="prose prose-sm dark:prose-invert max-w-none update-content">
+                  {markdownContent}
+                </div>
               </ScrollArea>
             </div>
           )}
@@ -188,18 +268,34 @@ export function UpdateDialog({
                   <div className="flex items-center gap-2">
                     <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
                     <span className="text-foreground font-medium">
-                      正在下载更新...
+                      {stageText(stage)}
                     </span>
                   </div>
                   <span className="text-muted-foreground font-mono">
-                    {downloadProgress.toFixed(0)}%
+                    {displayProgress.toFixed(0)}%
                   </span>
                 </div>
                 <div className="w-full bg-muted/50 rounded-full h-2.5 overflow-hidden">
                   <div
                     className="bg-gradient-to-r from-primary to-primary/80 h-full rounded-full shadow-sm"
-                    style={{ width: `${downloadProgress}%` }}
+                    style={{ width: `${displayProgress}%` }}
                   />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {showRetry && (
+            <div className="px-6 py-4 border-t border-border/50 flex-shrink-0">
+              <div className="flex items-start gap-2.5 p-3 rounded-lg bg-destructive/10 border border-destructive/20">
+                <AlertTriangle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
+                <div className="min-w-0 space-y-1">
+                  <div className="text-sm font-medium text-destructive">
+                    更新失败，可重试
+                  </div>
+                  <div className="text-xs text-muted-foreground break-all leading-relaxed max-h-32 overflow-y-auto pr-1">
+                    {error}
+                  </div>
                 </div>
               </div>
             </div>
@@ -221,7 +317,7 @@ export function UpdateDialog({
                 className="flex items-center gap-2 flex-1 sm:flex-initial bg-primary hover:bg-primary/90 shadow-sm"
               >
                 <Download className="w-4 h-4" />
-                立即更新
+                {showRetry ? "重试" : "立即更新"}
               </Button>
             </div>
           </DialogFooter>

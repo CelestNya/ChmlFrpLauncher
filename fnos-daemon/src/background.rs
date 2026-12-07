@@ -99,9 +99,12 @@ pub fn import_background_image_folder(
     let mut counter = 0usize;
     let extensions = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
-    let entries = fs::read_dir(&source_dir).map_err(|e| e.to_string())?;
+    let mut entries: Vec<_> = fs::read_dir(&source_dir)
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
         if !path.is_file() {
             continue;
@@ -212,7 +215,7 @@ mod tests {
 
         let slideshow = dir.join("backgrounds").join("slideshow");
         assert!(slideshow.join("000_a.png").exists());
-        assert!(slideshow.join("001_b.JPG").exists());
+        assert!(slideshow.join("001_b.jpg").exists());
         assert!(!slideshow.join("c.txt").exists());
 
         // 文件名含非法字符 → 下划线替换

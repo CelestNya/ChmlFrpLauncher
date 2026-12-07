@@ -1,3 +1,4 @@
+import { isFrpProxyReady, isFrpLoggedIn, isFrpStartError } from "@/services/frpLog";
 import { useState, useEffect, useRef, useCallback } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { toast } from "sonner";
@@ -27,9 +28,6 @@ export function useTunnelProgress(
     return cached;
   });
   const [fixingTunnels, setFixingTunnels] = useState<Set<number>>(new Set());
-  const [fixingTlsTunnels, setFixingTlsTunnels] = useState<Set<number>>(
-    new Set(),
-  );
   const timeoutRefs = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map(),
   );
@@ -145,7 +143,7 @@ export function useTunnelProgress(
             const successLogs = logs.filter(
               (log) =>
                 log.tunnel_id === tunnelId &&
-                log.message.includes("映射启动成功"),
+                isFrpProxyReady(log.message),
             );
 
             if (successLogs.length > 0) {
@@ -161,7 +159,7 @@ export function useTunnelProgress(
             const recentErrorLogs = logs.filter(
               (log) =>
                 log.tunnel_id === tunnelId &&
-                log.message.includes("启动失败") &&
+                isFrpStartError(log.message) &&
                 log.message.includes("already exists"),
             );
 
@@ -241,158 +239,6 @@ export function useTunnelProgress(
     [tunnels, fixingTunnels, setRunningTunnels],
   );
 
-  const handleTlsError = useCallback(
-    async (tunnelId: number) => {
-      const user = getStoredUser();
-      if (!user?.usertoken) {
-        toast.error("未找到用户令牌，请重新登录");
-        return;
-      }
-
-      if (fixingTlsTunnels.has(tunnelId)) {
-        return;
-      }
-
-      setFixingTlsTunnels((prev) => new Set(prev).add(tunnelId));
-
-      toast.info("检测到 TLS 问题，自动修复中....", {
-        duration: 10000,
-      });
-
-      try {
-        try {
-          await frpcManager.stopTunnel(tunnelId);
-          await new Promise((resolve) => setTimeout(resolve, 500));
-        } catch {
-          // 忽略错误
-        }
-
-        const tunnel = tunnels.find((t) => t.id === tunnelId);
-        if (!tunnel) {
-          toast.error("未找到隧道信息", { duration: 5000 });
-          return;
-        }
-
-        const tunnelKey = `api_${tunnelId}`;
-        setTunnelProgress((prev) => {
-          const next = new Map(prev);
-          const resetProgress = {
-            progress: 0,
-            isError: false,
-            isSuccess: false,
-          };
-          next.set(tunnelKey, resetProgress);
-          tunnelProgressCache.set(tunnelId, resetProgress);
-          return next;
-        });
-
-        await frpcManager.startTunnel(tunnel, user.usertoken);
-        setRunningTunnels((prev) => new Set(prev).add(tunnelKey));
-
-        let hasChecked = false;
-        let hasSuccess = false;
-        const errorCheckInterval = setInterval(() => {
-          if (hasChecked) {
-            clearInterval(errorCheckInterval);
-            return;
-          }
-
-          const logs = logStore.getLogs();
-          const successLogs = logs.filter(
-            (log) =>
-              log.tunnel_id === tunnelId &&
-              log.message.includes("映射启动成功"),
-          );
-
-          if (successLogs.length > 0) {
-            hasSuccess = true;
-            hasChecked = true;
-            clearInterval(errorCheckInterval);
-            toast.success("TLS 配置已自动修复，隧道已重新启动", {
-              duration: 5000,
-            });
-            return;
-          }
-
-          const recentErrorLogs = logs.filter(
-            (log) =>
-              log.tunnel_id === tunnelId &&
-              (log.message.includes("启动失败") ||
-                log.message.includes("请尝试将配置文件中tls_enable")),
-          );
-
-          if (recentErrorLogs.length > 0 && !hasSuccess) {
-            hasChecked = true;
-            clearInterval(errorCheckInterval);
-            toast.error("自动修复失败，请尝试更换节点", { duration: 8000 });
-            setTunnelProgress((prev) => {
-              const current = prev.get(tunnelKey);
-              if (current) {
-                const errorProgress = {
-                  ...current,
-                  progress: 100,
-                  isError: true,
-                  isSuccess: false,
-                };
-                tunnelProgressCache.set(tunnelId, errorProgress);
-
-                if (!playedSoundRef.current.has(tunnelKey)) {
-                  playedSoundRef.current.add(tunnelKey);
-                  const soundEnabled =
-                    localStorage.getItem("tunnelSoundEnabled") !== "false";
-                  playTunnelSound("error", soundEnabled);
-                }
-
-                return new Map(prev).set(tunnelKey, errorProgress);
-              }
-              return prev;
-            });
-          }
-        }, 2000);
-
-        setTimeout(() => {
-          if (!hasChecked) {
-            hasChecked = true;
-            clearInterval(errorCheckInterval);
-          }
-        }, 20000);
-      } catch {
-        toast.error(`自动修复失败，请尝试更换节点`, {
-          duration: 5000,
-        });
-        const tunnelKey = `api_${tunnelId}`;
-        setTunnelProgress((prev) => {
-          const current = prev.get(tunnelKey);
-          if (current) {
-            const errorProgress = {
-              ...current,
-              progress: 100,
-              isError: true,
-            };
-            tunnelProgressCache.set(tunnelId, errorProgress);
-
-            if (!playedSoundRef.current.has(tunnelKey)) {
-              playedSoundRef.current.add(tunnelKey);
-              const soundEnabled =
-                localStorage.getItem("tunnelSoundEnabled") !== "false";
-              playTunnelSound("error", soundEnabled);
-            }
-
-            return new Map(prev).set(tunnelKey, errorProgress);
-          }
-          return prev;
-        });
-      } finally {
-        setFixingTlsTunnels((prev) => {
-          const next = new Set(prev);
-          next.delete(tunnelId);
-          return next;
-        });
-      }
-    },
-    [fixingTlsTunnels, setRunningTunnels, tunnels],
-  );
-
   useEffect(() => {
     const initializeProgress = async () => {
       logStore.startListening();
@@ -457,6 +303,23 @@ export function useTunnelProgress(
       processedLogsCountRef.current = logs.length;
 
       for (const log of newLogs) {
+        // fnOS：daemon 断线重连补发的历史帧（replay）只恢复进度展示，
+        // 不触发进度/日志生成/toast/音效/超时（与 useTunnelNotifications 一致，防重复）
+        if (log.replay) {
+          // B10：页面重载后 store 为空、补发在挂载后到达——replay 帧仅做纯进度
+          // 转移，运行中隧道的进度条不再永远停在 0
+          const restored = restoreProgressFromLogs([log]);
+          if (restored.size > 0) {
+            setTunnelProgress((prev) => {
+              const merged = new Map(prev);
+              for (const [tunnelId, progress] of restored) {
+                merged.set(`api_${tunnelId}`, { ...progress, isSuccess: false });
+              }
+              return merged;
+            });
+          }
+          continue;
+        }
         const tunnelId = log.tunnel_id;
         const tunnelKey = `api_${tunnelId}`;
         const message = log.message;
@@ -476,6 +339,8 @@ export function useTunnelProgress(
           if (message.includes("frpc 进程已启动")) {
             newProgress.startTime = Date.now();
             newProgress.progress = 10;
+            newProgress.isError = false;
+            newProgress.isSuccess = false;
             playedSoundRef.current.delete(tunnelKey);
             loggedSuccessRef.current.delete(tunnelId);
             if (timeoutRefs.current.has(tunnelKey)) {
@@ -509,11 +374,11 @@ export function useTunnelProgress(
             newProgress.progress = 20;
           } else if (message.includes("已写入配置文件")) {
             newProgress.progress = 40;
-          } else if (message.includes("成功登录至服务器")) {
+          } else if (isFrpLoggedIn(message)) {
             newProgress.progress = 60;
           } else if (message.includes("已启动隧道")) {
             newProgress.progress = 80;
-          } else if (message.includes("映射启动成功")) {
+          } else if (isFrpProxyReady(message)) {
             newProgress.progress = 100;
             newProgress.isError = false;
             newProgress.isSuccess = true;
@@ -640,7 +505,7 @@ export function useTunnelProgress(
             }, 2000);
             successTimeoutRefs.current.set(tunnelKey, successTimeout);
           } else if (
-            message.includes("启动失败") &&
+            isFrpStartError(message) &&
             message.includes("already exists")
           ) {
             const errorKey = `${tunnelId}-${message}`;
@@ -732,27 +597,6 @@ export function useTunnelProgress(
                 localStorage.getItem("tunnelSoundEnabled") !== "false";
               playTunnelSound("error", soundEnabled);
             }
-          } else if (
-            message.includes("请尝试将配置文件中tls_enable") &&
-            message.includes("改为tls_enable = true")
-          ) {
-            const errorKey = `${tunnelId}-tls-error`;
-
-            if (processedErrorsRef.current.has(errorKey)) {
-              return prev;
-            }
-
-            if (!fixingTlsTunnels.has(tunnelId)) {
-              processedErrorsRef.current.add(errorKey);
-              setTimeout(
-                () => {
-                  processedErrorsRef.current.delete(errorKey);
-                },
-                5 * 60 * 1000,
-              );
-
-              handleTlsError(tunnelId);
-            }
           }
 
           const updated = new Map(prev).set(tunnelKey, { ...newProgress });
@@ -767,9 +611,7 @@ export function useTunnelProgress(
     };
   }, [
     fixingTunnels,
-    fixingTlsTunnels,
     handleDuplicateTunnelError,
-    handleTlsError,
     tunnels,
   ]);
 
