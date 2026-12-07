@@ -65,6 +65,7 @@
         "show_window",
         "quit_app",
         "read_image_folder",
+        "resolve_avatar_url",
         "get_frpc_status",
         "is_ignoring_battery_optimizations",
         "open_app_settings",
