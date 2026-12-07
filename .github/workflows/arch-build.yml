@@ -49,16 +49,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Checkout ChmlFrp source
+      - name: Checkout public FRP source
         uses: actions/checkout@v4
         with:
-          repository: TechCat-Team/frp
-          ref: 7b3062521c5e971a87c9cfc3e9e8e30d4eac988b
-          token: ${{ secrets.CHMLFRP_SOURCE_TOKEN }}
+          repository: fatedier/frp
+          # Use public upstream FRP, not the private ChmlFrp fork; pin for reproducibility.
+          ref: bafec21abce5f91ae4a05b4bd19c55543c263128
           path: frp-source
           persist-credentials: false
 
-      - name: Build the embedded FRP admin dashboard
+      - name: Build the embedded FRPC dashboard
         working-directory: frp-source/web
         run: |
           npm ci

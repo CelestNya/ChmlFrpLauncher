@@ -19,9 +19,14 @@ sudo pacman -Rns chmlfrp-launcher
 
 ## 本地构建
 
+Arch 包使用公开的 `fatedier/frp` v0.72.0 构建并静态链接 FRP 核心，不需要
+`CHMLFRP_SOURCE_TOKEN`。本地构建时先准备同版本源码和 dashboard：
+
 ```bash
+git clone --depth 1 --branch v0.72.0 https://github.com/fatedier/frp.git /tmp/frp-v0.72.0
+(cd /tmp/frp-v0.72.0/web && npm ci && npm run build --workspace frpc)
 cd packaging/arch
-makepkg -si
+CHMLFRP_SOURCE_DIR=/tmp/frp-v0.72.0 makepkg -si
 ```
 
 默认跟随本仓库 `feat/linux-native-wayland-arch` 分支的最新提交，符合「镜像包
