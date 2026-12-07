@@ -6,7 +6,6 @@ import { TunnelList } from "@/components/pages/TunnelList";
 import { Logs } from "@/components/pages/Logs";
 import { Settings } from "@/components/pages/Settings";
 import { getStoredUser, fetchUserInfo, type StoredUser, type UserInfo } from "@/services/api";
-import { AntivirusWarningDialog } from "@/components/dialogs/AntivirusWarningDialog";
 import { CloseConfirmDialog } from "@/components/dialogs/CloseConfirmDialog";
 import { UpdateDialog } from "@/components/dialogs/UpdateDialog";
 import { useAppTheme } from "@/components/App/hooks/useAppTheme";
@@ -17,7 +16,6 @@ import { useTunnelNotifications } from "@/components/App/hooks/useTunnelNotifica
 import { useTitleBar } from "@/components/App/hooks/useTitleBar";
 import { useBackground } from "@/components/App/hooks/useBackground";
 import { useDeepLink } from "@/components/App/hooks/useDeepLink";
-import { useFrpcDownload } from "@/components/App/hooks/useFrpcDownload";
 import { useUpdateCheck } from "@/components/App/hooks/useUpdateCheck";
 import { useAutoStartTunnels } from "@/components/App/hooks/useAutoStartTunnels";
 import { updateService } from "@/services/updateService";
@@ -26,6 +24,7 @@ import { BackgroundLayer } from "@/components/App/components/BackgroundLayer";
 import { getInitialSidebarMode } from "@/components/pages/Settings/utils";
 import type { SidebarMode } from "@/components/pages/Settings/types";
 import { cn } from "@/lib/utils";
+import { uiConfig } from "@/fnos-ui-config";
 
 function App() {
   const [activeTab, setActiveTab] = useState("home");
@@ -35,6 +34,10 @@ function App() {
 
   // 核心背景 Hook (现在处于顶层，计时器不会随页面切换停止)
   const bg = useBackground();
+  const hasVisibleBackground = bg.overlayOpacity < 100 && (
+    (bg.backgroundType === "image" && bg.imageSrc !== null) ||
+    (bg.backgroundType === "video" && bg.videoSrc !== null && !bg.videoLoadError)
+  );
 
   // 布局与系统环境判断
   const initialSidebarMode = getInitialSidebarMode();
@@ -54,13 +57,19 @@ function App() {
   const { showCloseConfirmDialog, setShowCloseConfirmDialog } = useWindowEvents();
   const { showTitleBar } = useTitleBar();
   const { updateInfo, setUpdateInfo } = useUpdateCheck();
-  const { showAntivirusWarning, setShowAntivirusWarning } = useFrpcDownload();
 
   // 常量计算
-  const shouldShowTitleBar = isMacOS ? showTitleBar : isWindows ? showTitleBar : true;
-  const isTitleBarHidden = (isMacOS || isWindows) && !showTitleBar;
-  const shouldPadTop = shouldShowTitleBar || (isWindows && !showTitleBar);
-  const SIDEBAR_LEFT = isMacOS && !showTitleBar ? 10 : 15;
+  const shouldShowTitleBar = uiConfig.titleBar
+    ? isMacOS || isWindows
+      ? showTitleBar
+      : true
+    : false;
+  const isTitleBarHidden =
+    uiConfig.titleBar && (isMacOS || isWindows) && !showTitleBar;
+  const shouldPadTop = uiConfig.titleBar
+    ? shouldShowTitleBar || (isWindows && !showTitleBar)
+    : uiConfig.padTop;
+  const SIDEBAR_LEFT = uiConfig.titleBar && isMacOS && !showTitleBar ? 10 : 15;
   const SIDEBAR_COLLAPSED_WIDTH = Math.round(((20 * 5) / 3) * 2);
 
   // 主题与更新监听
@@ -102,17 +111,26 @@ function App() {
 
   const [isDownloadingUpdate, setIsDownloadingUpdate] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
+  const [updateStage, setUpdateStage] = useState<string>("");
+  const [updateError, setUpdateError] = useState<string>("");
 
   const handleUpdate = useCallback(async () => {
     if (!updateInfo) return;
     setIsDownloadingUpdate(true);
     setDownloadProgress(0);
+    setUpdateStage("");
+    setUpdateError("");
     try {
-      await updateService.installUpdate((p) => setDownloadProgress(p));
-      toast.success("更新已下载完成，重启后生效");
+      await updateService.installUpdate((progress, stage) => {
+        setDownloadProgress(progress);
+        if (stage) setUpdateStage(stage);
+      });
+      toast.success("更新已下载完成，正在自动刷新…");
       setUpdateInfo(null);
     } catch (e) {
-      toast.error(`更新失败: ${String(e)}`);
+      const errorMsg = e instanceof Error ? e.message : String(e);
+      setUpdateError(errorMsg);
+      toast.error(`更新失败: ${errorMsg}`);
     } finally {
       setIsDownloadingUpdate(false);
     }
@@ -124,8 +142,8 @@ function App() {
             ref={appContainerRef}
             className={cn(
               "flex flex-col h-screen w-screen overflow-hidden text-foreground relative",
-              bg.effectType === "frosted" && "frosted-glass-enabled",
-              bg.effectType === "translucent" && "translucent-enabled",
+              hasVisibleBackground && bg.effectType === "frosted" && "frosted-glass-enabled",
+              hasVisibleBackground && bg.effectType === "translucent" && "translucent-enabled",
             )}
             style={{
               // 如果没有背景图，应用默认背景色
@@ -148,8 +166,8 @@ function App() {
               onVideoLoadedData={handleVideoLoadedData}
           />
 
-          {shouldShowTitleBar && <div className="relative z-50"><TitleBar /></div>}
-          {isWindows && !showTitleBar && (
+          {uiConfig.titleBar && shouldShowTitleBar && <div className="relative z-50"><TitleBar /></div>}
+          {uiConfig.titleBar && isWindows && !showTitleBar && (
               <div data-tauri-drag-region className="absolute top-0 right-0 left-0 z-50 h-9 flex items-center justify-end pr-2">
                 <WindowControls />
               </div>
@@ -202,7 +220,7 @@ function App() {
                     userInfo={userInfo}
                 />
                 <div className="flex-1 flex flex-col overflow-hidden relative">
-                  {isMacOS && !showTitleBar && <div data-tauri-drag-region className="h-8 flex-shrink-0 w-full" />}
+                  {uiConfig.titleBar && isMacOS && !showTitleBar && <div data-tauri-drag-region className="h-8 flex-shrink-0 w-full" />}
                   <div className={`flex-1 overflow-auto px-6 pb-6 md:px-8 md:pb-8 ${shouldPadTop ? "pt-4 md:pt-6" : "pt-0"}`}>
                     <div className="max-w-6xl mx-auto w-full h-full flex flex-col">{content}</div>
                   </div>
@@ -211,7 +229,6 @@ function App() {
           )}
         </div>
 
-        <AntivirusWarningDialog isOpen={showAntivirusWarning} onClose={() => setShowAntivirusWarning(false)} onConfirm={() => setActiveTab("settings")} />
         <CloseConfirmDialog
             isOpen={showCloseConfirmDialog}
             onClose={() => setShowCloseConfirmDialog(false)}
@@ -223,6 +240,7 @@ function App() {
                 isOpen={!!updateInfo} onClose={() => !isDownloadingUpdate && setUpdateInfo(null)}
                 onUpdate={handleUpdate} version={updateInfo.version} date={updateInfo.date} body={updateInfo.body}
                 isDownloading={isDownloadingUpdate} downloadProgress={downloadProgress}
+                stage={updateStage} error={updateError}
             />
         )}
       </>

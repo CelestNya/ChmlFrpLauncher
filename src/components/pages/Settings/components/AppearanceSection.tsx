@@ -14,6 +14,7 @@ import type { ThemeMode, SidebarMode, ThemeColor } from "../types";
 import type { EffectType } from "../utils";
 import { DEFAULT_THEME_COLOR, getBackgroundType } from "../utils";
 import React, { type RefObject } from "react";
+import { uiConfig } from "@/fnos-ui-config";
 
 interface AppearanceSectionProps {
   isMacOS: boolean;
@@ -277,7 +278,7 @@ export function AppearanceSection({isMacOS,
             </ItemActions>
           </Item>
 
-          {(isMacOS || isWindows) && sidebarMode === "classic" && (
+          {(isMacOS || isWindows) && sidebarMode === "classic" && uiConfig.titleBar && (
               <>
                 <ItemSeparator />
                 <Item variant="outline" className="border-0">
@@ -337,6 +338,7 @@ export function AppearanceSection({isMacOS,
                       >
                         选择文件
                       </Button>
+                      {uiConfig.backgroundFolderImport && (
                       <Button
                           onClick={onSelectFolder}
                           disabled={isSelectingImage}
@@ -346,6 +348,7 @@ export function AppearanceSection({isMacOS,
                       >
                         选择文件夹
                       </Button>
+                      )}
                     </>
                 ) : (
                     <Button

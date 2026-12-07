@@ -74,6 +74,7 @@ export function useTunnelList(authKey?: string) {
         fetchTunnels(),
         customTunnelService.getCustomTunnels(),
       ]);
+
       const cachedApiTunnels = tunnelListCache.tunnels.filter(
         (tunnel) => tunnel.type === "api",
       );
@@ -88,7 +89,6 @@ export function useTunnelList(authKey?: string) {
         customResult.status === "fulfilled"
           ? customResult.value.map((t) => ({ type: "custom", data: t }))
           : cachedCustomTunnels;
-      const allTunnels = [...apiTunnels, ...customTunnels];
 
       if (apiResult.status === "rejected") {
         const message =
@@ -102,10 +102,11 @@ export function useTunnelList(authKey?: string) {
         }
       }
 
+      const allTunnels = [...apiTunnels, ...customTunnels];
+
       setTunnels(allTunnels);
       tunnelListCache.tunnels = allTunnels;
       tunnelListCache.hasLoaded = true;
-      setInitialLoading(false);
 
       await checkRunningStatus(allTunnels);
     } catch (err) {
@@ -119,8 +120,8 @@ export function useTunnelList(authKey?: string) {
       }
       console.error("获取隧道列表失败", err);
     } finally {
-      setInitialLoading(false);
       setLoading(false);
+      setInitialLoading(false);
     }
   }, [checkRunningStatus]);
 

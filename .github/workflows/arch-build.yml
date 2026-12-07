@@ -41,13 +41,28 @@ jobs:
         run: |
           set -euo pipefail
           pacman -Syu --noconfirm --needed \
-            git rust nodejs pnpm \
+            git rust nodejs pnpm go \
             webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg openssl
 
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Checkout ChmlFrp source
+        uses: actions/checkout@v4
+        with:
+          repository: TechCat-Team/frp
+          ref: 7b3062521c5e971a87c9cfc3e9e8e30d4eac988b
+          token: ${{ secrets.CHMLFRP_SOURCE_TOKEN }}
+          path: frp-source
+          persist-credentials: false
+
+      - name: Build the embedded FRP admin dashboard
+        working-directory: frp-source/web
+        run: |
+          npm ci
+          npm run build --workspace frpc
 
       # makepkg 拒绝以 root 运行；cargo/pnpm 也需要可写的 HOME。
       - name: Prepare build user
@@ -75,6 +90,8 @@ jobs:
           chown -R builder:builder /tmp/cargo-home /tmp/pnpm-data
 
       - name: Build package
+        env:
+          CHMLFRP_SOURCE_DIR: ${{ github.workspace }}/frp-source
         run: |
           set -euo pipefail
           # 写独立脚本再 su 执行：内联 su -c '...' 里的 heredoc 与变量展开
@@ -92,7 +109,7 @@ jobs:
           makepkg -f --nocheck
           SCRIPT
           chmod +x /tmp/build.sh
-          su builder -c 'bash /tmp/build.sh'
+          su builder -c "env GITHUB_WORKSPACE='$GITHUB_WORKSPACE' GITHUB_SHA='$GITHUB_SHA' CHMLFRP_SOURCE_DIR='$CHMLFRP_SOURCE_DIR' bash /tmp/build.sh"
 
       - name: Inspect package
         run: |

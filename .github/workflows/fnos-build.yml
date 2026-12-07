@@ -1,0 +1,201 @@
+name: fnOS Build
+
+# 构建 ChmlFrp fnOS 版 .fpk（分支矩阵拓扑，2026-08-15）。
+# fnOS 构建直接使用已合并上游的源码；平台差异由 __FNOS__、UI 配置与 shim 隔离。
+#
+# 触发：
+#   - pull_request / push main：验证当前集成源码的 x86_64 与 aarch64 产物
+#   - workflow_dispatch：手动构建两个架构
+#   - push 联合号 tag（v<app>-<patchSetVersion>，如 v0.8.0-2.0.1）：发版。
+#     触发 pattern `v*-*` 按「带连字符」隔离：上游 v* tags 无连字符，
+#     天然不相交；桌面 release 仅手动触发，自动发布只由 fnOS 工作流负责。
+#     发版 tag 指向 main 的组合快照 commit（2026-08-17 机制），构建直接用快照不组合。
+#
+# 流程：验证 adapter 命令面和 UI 契约 → 生成 fnOS UI 配置 → build-fpk。
+# 桌面版 workflow（release.yml）仅手动触发，避免抢占 fnOS 的 Latest release。
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*-*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# D4：最小权限——构建只需读仓库；attach-bundles 单独声明 write（上传 release asset）
+permissions:
+  contents: read
+
+jobs:
+  build-fnos:
+    name: fnOS .fpk (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # 校验 fnOS 命令/API 覆盖及 UI 配置契约。
+      - name: Verify adapter coverage & patch deps
+        run: |
+          bash fnos-api/verify-adapter.sh
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            fnos-daemon/target
+          key: ${{ runner.os }}-fnos-${{ matrix.arch }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-fnos-${{ matrix.arch }}-
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            musl-tools \
+            pkg-config \
+            patch \
+            python3-pil \
+            python3-pip \
+            python3-venv \
+            xz-utils
+
+      - name: Setup Zig + cargo-zigbuild
+        if: matrix.arch == 'aarch64'
+        run: |
+          python3 -m venv /tmp/zig-env
+          /tmp/zig-env/bin/python -m pip install --disable-pip-version-check ziglang==0.14.1
+          zig_bin=$(/tmp/zig-env/bin/python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).with_name("zig"))')
+          ln -sf "$zig_bin" /tmp/zig
+          echo "/tmp" >> "$GITHUB_PATH"
+
+          version=0.24.1
+          asset="cargo-zigbuild-x86_64-unknown-linux-gnu.tar.xz"
+          base="https://github.com/rust-cross/cargo-zigbuild/releases/download/v${version}"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$asset" "$base/$asset"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$asset.sha256" "$base/$asset.sha256"
+          (cd "$RUNNER_TEMP" && sha256sum -c "$asset.sha256")
+          tar xJf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP"
+          install "$RUNNER_TEMP/cargo-zigbuild-x86_64-unknown-linux-gnu/cargo-zigbuild" "$HOME/.cargo/bin/cargo-zigbuild"
+          cargo zigbuild --help >/dev/null
+
+      # 官方 fnpack 打包工具（build-fpk.sh 内部也有自动下载兜底）
+      - name: Setup fnpack
+        uses: mengzhuo/setup-fnpack@v1
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 生成 fnOS 配置并产出 dist-fnos/（tsc + vite build + shim 注入）
+      - name: Build frontend (fnOS config + shim)
+        run: |
+          bash fnos-pack/apply-patches.sh
+
+      - name: Build .fpk + update bundle
+        run: |
+          if [ "${{ matrix.arch }}" = "aarch64" ]; then
+            bash fnos-pack/build-fpk.sh --arch "${{ matrix.arch }}" --skip-frontend --bundle --zigbuild
+          else
+            bash fnos-pack/build-fpk.sh --arch "${{ matrix.arch }}" --skip-frontend --bundle
+          fi
+
+      # 产物真实性验证：fpk（gzip→tar）必须含 manifest + app.tgz，app.tgz 内含 daemon + dist
+      # （防「构建成功但包不完整」；daemon 静态链接在 build-fpk.sh 内已强制）
+      # ⚠️ 不用 pipefail：grep -q 提前关闭管道会让 tar SIGPIPE(141) 误判失败
+      - name: Verify fpk integrity
+        run: |
+          set -euo
+          FPK=$(ls dist-fpk/chmlfrp_*.fpk)
+          echo "fpk: $FPK ($(du -h "$FPK" | cut -f1))"
+          gzip -t "$FPK" || { echo "❌ fpk gzip 完整性失败" >&2; exit 1; }
+          tar tzf "$FPK" 2>/dev/null | grep -q "manifest" || { echo "❌ fpk 缺 manifest" >&2; exit 1; }
+          tar tzf "$FPK" 2>/dev/null | grep -q "app.tgz" || { echo "❌ fpk 缺 app.tgz" >&2; exit 1; }
+          tar xOzf "$FPK" app.tgz 2>/dev/null | tar tz 2>/dev/null | grep -q "chmlfrp-daemon" || { echo "❌ app.tgz 缺 daemon 二进制" >&2; exit 1; }
+          tar xOzf "$FPK" app.tgz 2>/dev/null | tar tz 2>/dev/null | grep -q "dist/index.html" || { echo "❌ app.tgz 缺前端 dist" >&2; exit 1; }
+          echo "✅ fpk 完整性验证通过（manifest + app.tgz[daemon/dist]）"
+
+      - name: Upload .fpk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chmlfrp-fpk-${{ matrix.arch }}
+          path: dist-fpk/*.fpk
+          if-no-files-found: error
+
+      - name: Upload update bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chmlfrp-fnos-bundle-${{ matrix.arch }}
+          path: dist-fpk/chmlfrp-fnos-*.tar.gz
+          if-no-files-found: error
+
+  # 把更新 bundle 附加到 GitHub Release（daemon 自更新源 /api/update/check 拉取）
+  # 只在联合号 tag（v*-* 匹配）触发；上游 v* tags 无连字符进不来
+  attach-bundles:
+    name: Attach fnOS update bundles to Release
+    needs: build-fnos
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      # gh 需要 git 仓库识别 repo（2026-08-17 修复：无 checkout 时 gh release 命令
+      #  报 "not a git repository"，release 创建和 attach 全部静默失败）
+      - uses: actions/checkout@v4
+
+      - name: Download all fnOS bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chmlfrp-fnos-bundle-*
+          merge-multiple: true
+          path: bundles
+
+      # tag 触发时 release 可能不存在（桌面 release.yml 只管桌面产物）→ 先创建
+      - name: Create release if missing
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --title "fnOS $GITHUB_REF_NAME" \
+              --notes "fnOS 版（app + patch 联合版本号）。fpk 见 workflow artifacts；bundle 稍后附加。" || true
+            echo "✅ release $GITHUB_REF_NAME 已创建"
+          else
+            echo "release 已存在"
+          fi
+
+      - name: Attach bundles to Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for f in bundles/chmlfrp-fnos-*.tar.gz; do
+            gh release upload "$GITHUB_REF_NAME" "$f" --clobber
+            echo "已附加: $(basename "$f")"
+          done

@@ -13,9 +13,8 @@ depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'librsvg' 'openssl')
 makedepends=('rust' 'nodejs' 'pnpm' 'git')
 install="${pkgname}.install"
 
-# 只支持 x86_64：上游 src-tauri/frp-binaries 里随源码提交的内网穿透客户端
-# 只有 linux/amd64 一份（另有 windows/x64、macos/aarch64），没有 linux/aarch64，
-# 因此无法在 aarch64 上产出可用的包。
+# CI currently publishes x86_64 packages. The FRP core is compiled from source and
+# statically linked into the launcher; no standalone frpc binary is packaged.
 
 # ---- 构建源 ---------------------------------------------------------------
 # 打包的是本 fork 的 Linux 分支（= 上游 develop 的全部特性 + Linux 适配）。
@@ -33,13 +32,10 @@ else
 fi
 sha256sums=('SKIP')
 
-# frpc 是 Go 静态二进制，strip 会削掉约 200 字节符号，使其与官方 CDN 分发
-# 文件不再逐字节相同（sha256 21916101c8d6602dbf8d1b2167f287b26af5dcb2fd07c522ea69deb0faf59b9f）；
-# 启动器首启会核对 hash，不匹配就判定文件异常并重新联网下载。
 # !lto：makepkg 默认把 -flto=auto 塞进 CFLAGS，cc-rs 会把它传给 ring 的
 # C/汇编源码，生成 LTO IR 后 rust-lld 无法解析，链接期炸成一片
 # "undefined symbol: ring_core_0_17_14__*"。
-options=('!strip' '!lto')
+options=('!lto')
 
 pkgver() {
   cd "$srcdir/$pkgname"
@@ -77,19 +73,6 @@ package() {
     "$pkgdir/usr/share/icons/hicolor/32x32/apps/chmlfrp-launcher.png"
 
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-
-  # frpc 的落点必须与 Tauri 的 resource_dir() 对齐。
-  # Linux 上 resource_dir() = /usr/lib/<package_info.name>，而 bundle.resources
-  # ("resources/*") 会被原样铺在该目录之下 —— 即便是上游自己的 AppImage / deb，
-  # frpc 也在 /usr/lib/ChmlFrpLauncher/resources/frpc。
-  # 启动器按 resource_dir()/frpc、exe_dir/resources/frpc 等候选查找，因此两份都放：
-  # 一份对齐上游布局，一份放扁平路径兜底（本 fork 的候选表已含扁平路径）。
-  install -Dm755 src-tauri/resources/frpc \
-    "$pkgdir/usr/lib/ChmlFrpLauncher/resources/frpc"
-  # 扁平路径只放软链接，不再复制第二份 13.6 MiB。
-  # resource_dir()/frpc 与 resource_dir()/resources/frpc 都能解析到同一个文件；
-  # .exists() 会跟随软链接，mode() 也跟随，触发不到 set_mode 分支。
-  ln -s resources/frpc "$pkgdir/usr/lib/ChmlFrpLauncher/frpc"
 
   cat > "$pkgname.desktop" <<'EOF'
 [Desktop Entry]

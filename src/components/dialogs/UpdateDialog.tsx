@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Download, Clock, Sparkles } from "lucide-react";
+import { AlertTriangle, Download, Clock, Sparkles } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -21,6 +21,21 @@ interface UpdateDialogProps {
   body?: string;
   isDownloading?: boolean;
   downloadProgress?: number;
+  stage?: string;
+  error?: string;
+}
+
+function stageText(stage: string | undefined): string {
+  switch (stage) {
+    case "connecting":
+      return "正在连接下载源…";
+    case "verifying":
+      return "正在校验更新包…";
+    case "applying":
+      return "正在应用更新，服务即将重启…";
+    default:
+      return "正在下载更新...";
+  }
 }
 
 function renderInlineMarkdown(text: string): ReactNode[] {
@@ -182,8 +197,13 @@ export function UpdateDialog({
   body,
   isDownloading = false,
   downloadProgress = 0,
+  stage,
+  error,
 }: UpdateDialogProps) {
   const markdownContent = body ? renderMarkdown(body) : "";
+  const displayProgress =
+    stage === "verifying" || stage === "applying" ? 100 : downloadProgress;
+  const showRetry = !isDownloading && !!error;
 
   return (
     <Dialog
@@ -204,7 +224,7 @@ export function UpdateDialog({
                     <span>发现新版本</span>
                   </DialogTitle>
                   <div className="space-y-2">
-                    <DialogDescription>新版本已准备好安装。</DialogDescription>
+                    <DialogDescription>新版本已准备好安装。Windows 安装更新时会停止正在运行的隧道。</DialogDescription>
                     <div className="flex items-center gap-2 flex-wrap">
                       <Badge
                         variant="secondary"
@@ -248,18 +268,34 @@ export function UpdateDialog({
                   <div className="flex items-center gap-2">
                     <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
                     <span className="text-foreground font-medium">
-                      正在下载更新...
+                      {stageText(stage)}
                     </span>
                   </div>
                   <span className="text-muted-foreground font-mono">
-                    {downloadProgress.toFixed(0)}%
+                    {displayProgress.toFixed(0)}%
                   </span>
                 </div>
                 <div className="w-full bg-muted/50 rounded-full h-2.5 overflow-hidden">
                   <div
                     className="bg-gradient-to-r from-primary to-primary/80 h-full rounded-full shadow-sm"
-                    style={{ width: `${downloadProgress}%` }}
+                    style={{ width: `${displayProgress}%` }}
                   />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {showRetry && (
+            <div className="px-6 py-4 border-t border-border/50 flex-shrink-0">
+              <div className="flex items-start gap-2.5 p-3 rounded-lg bg-destructive/10 border border-destructive/20">
+                <AlertTriangle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
+                <div className="min-w-0 space-y-1">
+                  <div className="text-sm font-medium text-destructive">
+                    更新失败，可重试
+                  </div>
+                  <div className="text-xs text-muted-foreground break-all leading-relaxed max-h-32 overflow-y-auto pr-1">
+                    {error}
+                  </div>
                 </div>
               </div>
             </div>
@@ -281,7 +317,7 @@ export function UpdateDialog({
                 className="flex items-center gap-2 flex-1 sm:flex-initial bg-primary hover:bg-primary/90 shadow-sm"
               >
                 <Download className="w-4 h-4" />
-                立即更新
+                {showRetry ? "重试" : "立即更新"}
               </Button>
             </div>
           </DialogFooter>
