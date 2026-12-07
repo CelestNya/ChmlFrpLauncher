@@ -1,24 +1,31 @@
 name: Tauri Build & Release
 
-# fork 改动（2026-08-16 用户决策）：fork 不构建桌面版——桌面用户直接走
-# 上游 release，fork 的发布面只有 fnOS（fnos-build.yml）。push 触发关闭，
-# 仅保留手动 dispatch 兜底；误 push 上游 v* tag 也不会触发桌面构建，
-# 不会生成抢占 releases/latest 的桌面 release。
+# Desktop release is manually dispatched so it cannot claim the fnOS release's
+# Latest slot. Builds run on native Windows, macOS, and Linux runners.
 on:
   workflow_dispatch:
 
 jobs:
   release:
-    name: Tauri Build (${{ matrix.platform }})
+    name: Tauri Build (${{ matrix.name }})
     runs-on: ${{ matrix.platform }}
 
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-          - platform: ubuntu-latest
-          - platform: windows-latest
+          - name: windows-x64
+            platform: windows-latest
+            rust-targets: x86_64-pc-windows-msvc
+            tauri-args: --target x86_64-pc-windows-msvc
+          - name: macos-universal
+            platform: macos-latest
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            tauri-args: --target universal-apple-darwin
+          - name: linux-x64
+            platform: ubuntu-latest
+          - name: linux-arm64
+            platform: ubuntu-24.04-arm
 
     steps:
       - name: Checkout
@@ -26,10 +33,33 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Checkout ChmlFrp source
+        uses: actions/checkout@v4
+        with:
+          repository: TechCat-Team/frp
+          ref: 7b3062521c5e971a87c9cfc3e9e8e30d4eac988b
+          token: ${{ secrets.CHMLFRP_SOURCE_TOKEN }}
+          path: frp-source
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version || '1.26.x' }}
+          cache-dependency-path: frp-source/go.sum
+
+      - name: Setup MinGW-w64
+        if: matrix.platform == 'windows-latest'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc
+
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 12.18.0
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -39,6 +69,8 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
 
       - name: Cache Cargo
         uses: actions/cache@v4
@@ -47,12 +79,12 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ matrix.name }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ matrix.name }}-cargo-
 
       - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -66,10 +98,16 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev
 
+      - name: Build the embedded FRP admin dashboard
+        working-directory: frp-source/web
+        run: |
+          npm ci
+          npm run build --workspace frpc
+
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Import Apple certificate for build scripts
+      - name: Import Apple signing certificate
         if: matrix.platform == 'macos-latest'
         shell: bash
         env:
@@ -130,6 +168,7 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHMLFRP_SOURCE_DIR: ${{ github.workspace }}/frp-source
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -139,6 +178,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
         with:
+          args: ${{ matrix.tauri-args }}
           includeRelease: true
           tagName: ${{ github.ref_name }}
           releaseName: ChmlFrpLauncher ${{ github.ref_name }}

@@ -5,13 +5,10 @@
 #   feature patch（功能）→ fnos-pack/patches/fnos-feature-patch.patch（提交 mod 分支）
 # 文件清单从 adapter manifest 的 uiFiles 字段读（配置驱动：清单权威归 adapter）。
 #
-# 用法（组合工作区：src 为应用态，仓库根目录执行）:
-#   bash fnos-pack/gen-patch.sh            # 用 origin/main（fork 主分支）作基线
-#   BASE=upstream/v0.7.5 bash fnos-pack/gen-patch.sh   # CI 用上游 v0.7.5 作基线（LTS）
+# 用法（仓库根目录执行）:
+#   BASE=upstream/develop bash fnos-pack/gen-patch.sh
 #
-# 基线 = fork 主分支（其 src/ 与上游 v0.7.5 一致，0 侵入不变式）。
-# CI 中显式传 BASE=upstream/v0.7.5 作防御（防止 fork main 意外被污染 src/）。
-# 生成前建议先 git fetch，保证 patch 基于最新上游，上游改动与 fnOS 改动的冲突提前暴露。
+# 基线固定为 adapter 声明的上游 commit；生成前先同步 upstream/develop 并更新 manifest ref。
 #
 # 产出两个全量 patch（从干净上游可应用，幂等覆盖），提交到各自分支。
 
@@ -20,9 +17,9 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
 
-BASE="${BASE:-origin/main}"
+BASE="${BASE:-upstream/develop}"
 PATCH_DIR="$REPO_ROOT/fnos-pack/patches"
-MANIFEST_PATH="$REPO_ROOT/fnos-api/adapters/v0.7.5/manifest.json"
+MANIFEST_PATH="$REPO_ROOT/fnos-api/adapters/v0.8.0/manifest.json"
 
 # 清单权威 = adapter manifest 的 uiFiles（uiCrop = 裁剪文件 / featureBranch = 功能文件）
 if [ ! -f "$MANIFEST_PATH" ]; then
@@ -40,12 +37,11 @@ CROP_OUT="$REPO_ROOT/fnos-api/$(python3 -c "import json,sys; m=json.load(open(sy
 
 echo "[gen-patch] 基线: $BASE"
 git rev-parse --verify "$BASE" >/dev/null 2>&1 || {
-  echo "[gen-patch] ❌ 基线 $BASE 不存在，先 git fetch origin main" >&2
+  echo "[gen-patch] ❌ 基线 $BASE 不存在，先 fetch upstream/develop" >&2
   exit 1
 }
 
-# 组合态检查：crop 输出写 adapter 目录、feature 输出写 mod 目录，
-# 生成后分别在对应分支提交（改裁剪 → 提交 adapter/v0.7.5；改功能 → 提交 mod）
+# crop 输出写 adapter 目录，feature 输出写 mod 目录。
 if [ ! -d "$PATCH_DIR" ]; then
   echo "[gen-patch] ⚠️ 缺少 fnos-pack/patches/（组合态缺失：请先 checkout mod 分支的 fnos-pack/）" >&2
   exit 1

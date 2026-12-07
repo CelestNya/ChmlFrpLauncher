@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
 import { getVersion } from "@tauri-apps/api/app";
 import { flushSync } from "react-dom";
@@ -43,9 +44,11 @@ export class UpdateService {
 
   /**
    * 安装更新
-   * @param onProgress 下载进度回调函数
+   * @param onProgress 下载进度回调函数（fnOS 额外携带阶段信息）
    */
-  async installUpdate(onProgress?: (progress: number) => void): Promise<void> {
+  async installUpdate(
+    onProgress?: (progress: number, stage?: string) => void,
+  ): Promise<void> {
     try {
       const update = await check({
         headers: {},
@@ -54,20 +57,61 @@ export class UpdateService {
       if (update?.available) {
         let contentLength = 0;
         let downloadedBytes = 0;
+        const isFnos =
+          typeof window !== "undefined" &&
+          (window as Window & { __FNOS__?: boolean }).__FNOS__ === true;
 
-        await update.downloadAndInstall((progressEvent: DownloadEvent) => {
+        const handleProgress = (progressEvent: DownloadEvent) => {
+          const data = (progressEvent as DownloadEvent & {
+            data?: {
+              contentLength?: number;
+              chunkLength?: number;
+              stage?: string;
+              percentage?: number;
+            };
+          }).data ?? {};
+          const stage = data.stage;
           if (progressEvent.event === "Started") {
-            contentLength = progressEvent.data.contentLength || 0;
+            contentLength = data.contentLength || 0;
+            if (onProgress) {
+              flushSync(() => onProgress(0, stage || "connecting"));
+            }
           } else if (progressEvent.event === "Progress" && onProgress) {
-            downloadedBytes += progressEvent.data.chunkLength;
-            if (contentLength > 0) {
-              const percentage = (downloadedBytes / contentLength) * 100;
-              flushSync(() => {
-                onProgress(Math.min(percentage, 100));
-              });
+            downloadedBytes += data.chunkLength || 0;
+            const percentage =
+              stage === "verifying" || stage === "applying"
+                ? 100
+                : typeof data.percentage === "number"
+                  ? data.percentage
+                  : contentLength > 0
+                    ? (downloadedBytes / contentLength) * 100
+                    : 0;
+            flushSync(() =>
+              onProgress(
+                Math.min(Math.max(percentage, 0), 100),
+                stage || "downloading",
+              ),
+            );
+          }
+        };
+
+        try {
+          if (isFnos) {
+            await update.downloadAndInstall(handleProgress);
+          } else {
+            await update.download(handleProgress);
+            await invoke("set_update_installing", { installing: true });
+            try {
+              await update.install();
+            } finally {
+              await invoke("set_update_installing", { installing: false });
             }
           }
-        });
+        } finally {
+          await update
+            .close()
+            .catch((error) => console.error("释放更新资源失败", error));
+        }
       } else {
         throw new Error("没有可用的更新");
       }

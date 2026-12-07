@@ -37,3 +37,24 @@ fnos-api/
 fnos-pack/
 fnos-daemon/
 fnos-shim/
+# Keep the adapter for the integrated upstream baseline versioned.
+!fnos-api/
+fnos-api/*
+!fnos-api/adapters/
+fnos-api/adapters/*
+!fnos-api/adapters/v0.8.0/
+fnos-api/adapters/v0.8.0/*
+!fnos-api/adapters/v0.8.0/manifest.json
+!fnos-api/adapters/v0.8.0/ui-crop.patch
+
+/frp-source/
+/dist-windows/
+
+# 本地构建密钥配置
+.env
+.env.*
+!.env.example
+
+# 签名密钥库，绝不能提交
+*.jks
+*.keystore

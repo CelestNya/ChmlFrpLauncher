@@ -1,3 +1,4 @@
+import { isFrpProxyReady } from "@/services/frpLog";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { fetchTunnels, type Tunnel } from "@/services/api";
@@ -51,6 +52,11 @@ export function useTunnelNotifications(activeTab: string) {
       const skipNotifications = activeTab === "tunnels";
 
       for (const log of newLogs) {
+        // fnOS：daemon 断线重连补发的历史帧（replay）只恢复日志显示，
+        // 不触发 toast/音效/launcher 日志等通知（防页面重载后旧事件重复打扰）
+        if (log.replay) {
+          continue;
+        }
         const tunnelId = log.tunnel_id;
         const message = log.message;
         const hasLauncherSuccessLog = logs.some(
@@ -66,7 +72,7 @@ export function useTunnelNotifications(activeTab: string) {
           successLogAddedRef.current.delete(tunnelId);
         }
 
-        if (message.includes("映射启动成功")) {
+        if (isFrpProxyReady(message)) {
           if (
             !hasLauncherSuccessLog &&
             !successLogAddedRef.current.has(tunnelId)
@@ -115,7 +121,7 @@ export function useTunnelNotifications(activeTab: string) {
           continue;
         }
 
-        if (message.includes("映射启动成功")) {
+        if (isFrpProxyReady(message)) {
           if (!notifiedSuccessRef.current.has(tunnelId)) {
             notifiedSuccessRef.current.add(tunnelId);
             const soundEnabled =

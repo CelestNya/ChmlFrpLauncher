@@ -2,7 +2,7 @@
 # fnos-pack/build-fpk.sh
 # 构建 ChmlFrp fnOS .fpk 安装包（官方 fnpack 工具），并可额外生成自更新 bundle（--bundle）。
 #
-# 流程：前端（apply-patches.sh：patch → tsc → vite → shim）→ daemon musl 静态编译 →
+# 流程：前端（apply-patches.sh：fnOS 配置 → tsc → vite → shim）→ daemon musl 静态编译 →
 #       组装 fnpack 项目目录（app/ + cmd/ + config/ + wizard/ + manifest + 图标）→ fnpack build 出 .fpk
 #
 # ⚠️ daemon 必须 musl 静态编译：fnOS 基于 Debian 12（glibc 2.36），gnu 动态链接二进制
@@ -12,16 +12,14 @@
 #   bash fnos-pack/build-fpk.sh                # 自动检测架构（x86_64→x86，aarch64→arm）
 #   bash fnos-pack/build-fpk.sh --arch x86_64  # 强制指定
 #   bash fnos-pack/build-fpk.sh --bundle       # 额外生成自更新 bundle（B5）
+#   bash fnos-pack/build-fpk.sh --zigbuild     # 用 cargo-zigbuild 交叉编译 aarch64 musl daemon
 #
 # fnpack 二进制：
 #   - 已安装：自动使用 PATH 中的 fnpack
 #   - 未安装：自动下载官方 static2.fnnas.com 二进制到 .fnpack-cache/（首次联网）
 #   - CI：建议用 mengzhuo/setup-fnpack action 提供 fnpack
 #
-# 交叉编译 aarch64 需要：
-#   sudo apt install musl-tools gcc-aarch64-linux-gnu
-#   rustup target add aarch64-unknown-linux-musl
-#   （daemon 已用 rustls，无需交叉 openssl）
+# aarch64 交叉编译可用 cargo-zigbuild + Zig；也可显式设置 CARGO_TARGET_*_LINKER。
 #
 # 产物：dist-fpk/chmlfrp_<version>_<platform>.fpk
 #       dist-fpk/chmlfrp-fnos-<version>-<platform>.tar.gz（--bundle，含 manifest.json + daemon + dist）
@@ -37,11 +35,13 @@ OUT_DIR="$REPO_ROOT/dist-fpk"
 ARCH="${ARCH:-$(uname -m)}"
 SKIP_FRONTEND=0
 MAKE_BUNDLE=0
+USE_ZIGBUILD=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --arch) ARCH="$2"; shift 2 ;;
         --skip-frontend) SKIP_FRONTEND=1; shift ;;
         --bundle) MAKE_BUNDLE=1; shift ;;
+        --zigbuild) USE_ZIGBUILD=1; shift ;;
         *) echo "未知参数: $1" >&2; exit 1 ;;
     esac
 done
@@ -109,7 +109,7 @@ if [ "$SKIP_FRONTEND" = "1" ]; then
     [ -f "$REPO_ROOT/dist-fnos/index.html" ] || { echo "[fnos-pack] ❌ --skip-frontend 但 dist-fnos 不存在，请先构建前端" >&2; exit 1; }
     echo "[fnos-pack] ① 跳过前端构建，复用 dist-fnos/"
 else
-    echo "[fnos-pack] ① 构建前端（patch + tsc + vite + shim）…"
+    echo "[fnos-pack] ① 构建前端（fnOS 配置 + tsc + vite + shim）…"
     OUTPUT_DIR="$REPO_ROOT/dist-fnos" bash "$REPO_ROOT/fnos-pack/apply-patches.sh"
 fi
 
@@ -123,12 +123,17 @@ case "$RUST_TARGET" in
         ;;
     aarch64-unknown-linux-gnu)
         MUSL_TARGET="aarch64-unknown-linux-musl"
-        # 交叉 musl 需要 aarch64-linux-musl-gcc（如 musl.cc 工具链）
-        export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER:-aarch64-linux-musl-gcc}"
+        if [ "$USE_ZIGBUILD" != "1" ]; then
+            export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER:-aarch64-linux-musl-gcc}"
+        fi
         ;;
 esac
 rustup target add "$MUSL_TARGET" 2>/dev/null || true
-cargo build --release --target "$MUSL_TARGET" --manifest-path "$REPO_ROOT/fnos-daemon/Cargo.toml"
+if [ "$USE_ZIGBUILD" = "1" ]; then
+    cargo zigbuild --release --target "$MUSL_TARGET" --manifest-path "$REPO_ROOT/fnos-daemon/Cargo.toml"
+else
+    cargo build --release --target "$MUSL_TARGET" --manifest-path "$REPO_ROOT/fnos-daemon/Cargo.toml"
+fi
 DAEMON_BIN="$CARGO_TARGET_DIR/$MUSL_TARGET/release/chmlfrp-daemon"
 # 校验静态链接（防止误用 gnu 产物；新版 rustc 默认 static-pie，两者均无 glibc 依赖）
 if ! file "$DAEMON_BIN" | grep -Eq "statically linked|static-pie linked"; then

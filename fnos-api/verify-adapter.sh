@@ -12,7 +12,7 @@
 
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ADAPTER_MANIFEST="${1:-$REPO_ROOT/fnos-api/adapters/v0.7.5/manifest.json}"
+ADAPTER_MANIFEST="${1:-$REPO_ROOT/fnos-api/adapters/v0.8.0/manifest.json}"
 
 # 裁剪补丁（ui-crop.patch）由 adapter 分支持有（2026-08-16 决策：裁剪归 adapter，
 # patch 零裁剪代码）。路径从 manifest 的 uiCropPatch 声明读；组合构建态下在工作区可读。
@@ -124,11 +124,11 @@ if [ -f "$REPO_ROOT/src/fnos-ui-config.ts" ]; then
     trap 'rm -f "$TMP_GEN"' EXIT
     node "$REPO_ROOT/fnos-api/generate-ui-config.mjs" --out "$TMP_GEN" >/dev/null
     if ! diff -q "$TMP_GEN" "$REPO_ROOT/src/fnos-ui-config.ts" >/dev/null; then
-        echo "❌ src/fnos-ui-config.ts 与 manifest 生成版不一致（manifest 是唯一权威，请用 generate-ui-config.mjs 重新生成）" >&2
+        echo "❌ src/fnos-ui-config.ts 与 desktop 配置生成版不一致" >&2
         diff "$TMP_GEN" "$REPO_ROOT/src/fnos-ui-config.ts" | head -20 >&2
         exit 1
     fi
-    echo "✅ src/fnos-ui-config.ts 与 manifest 生成版一致"
+    echo "✅ src/fnos-ui-config.ts 与 desktop 配置生成版一致"
 else
     echo "⚠️ src/fnos-ui-config.ts 不存在（组合构建态，构建时由 manifest 生成）"
 fi

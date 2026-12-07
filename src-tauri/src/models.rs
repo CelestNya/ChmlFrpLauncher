@@ -1,68 +1,33 @@
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+#[cfg(not(target_os = "android"))]
+use serde::Serialize;
 use std::collections::HashMap;
+#[cfg(not(target_os = "android"))]
 use std::process::Child;
+#[cfg(not(target_os = "android"))]
 use std::sync::atomic::AtomicBool;
+#[cfg(not(target_os = "android"))]
 use std::sync::{Arc, Mutex};
 
-// 下载进度结构
-#[derive(Serialize, Clone)]
-pub struct DownloadProgress {
-    pub downloaded: u64,
-    pub total: u64,
-    pub percentage: f64,
-}
-
-// API 响应数据结构
-#[derive(Deserialize, Debug)]
-pub struct FrpcInfoResponse {
-    pub msg: String,
-    pub state: String,
-    pub code: u32,
-    pub data: FrpcInfoData,
-}
-
-#[derive(Deserialize, Debug)]
-pub struct FrpcInfoData {
-    pub downloads: Vec<FrpcDownload>,
-    #[allow(dead_code)]
-    pub version: String,
-    #[allow(dead_code)]
-    pub release_notes: Vec<String>,
-}
-
-#[derive(Deserialize, Debug, Clone)]
-pub struct FrpcDownload {
-    pub hash: String,
-    pub os: String,
-    #[allow(dead_code)]
-    pub hash_type: String,
-    pub platform: String,
-    pub link: String,
-    pub arch: String,
-    pub size: u64,
-}
-
-// 下载信息结构
-pub struct DownloadInfo {
-    pub url: String,
-    pub hash: String,
-    pub size: u64,
-}
-
 // 存储运行中的frpc进程
+#[cfg(not(target_os = "android"))]
 pub struct FrpcProcesses {
+    pub update_installing: AtomicBool,
     pub processes: Mutex<HashMap<i32, Child>>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl FrpcProcesses {
     pub fn new() -> Self {
         Self {
             processes: Mutex::new(HashMap::new()),
+            update_installing: AtomicBool::new(false),
         }
     }
 }
 
 // 隧道类型
+#[cfg(not(target_os = "android"))]
 #[derive(Clone, Debug)]
 pub enum TunnelType {
     Api { config: TunnelConfig },
@@ -70,6 +35,7 @@ pub enum TunnelType {
 }
 
 // 进程守护信息
+#[cfg(not(target_os = "android"))]
 #[derive(Clone)]
 pub struct ProcessGuardInfo {
     pub tunnel_id: i32,
@@ -77,12 +43,14 @@ pub struct ProcessGuardInfo {
 }
 
 // 守护进程状态管理
+#[cfg(not(target_os = "android"))]
 pub struct ProcessGuardState {
     pub enabled: Arc<AtomicBool>,
     pub guarded_processes: Arc<Mutex<HashMap<i32, ProcessGuardInfo>>>,
     pub manually_stopped: Arc<Mutex<std::collections::HashSet<i32>>>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl ProcessGuardState {
     pub fn new() -> Self {
         Self {
@@ -94,6 +62,7 @@ impl ProcessGuardState {
 }
 
 // 日志消息结构
+#[cfg(not(target_os = "android"))]
 #[derive(Serialize, Clone)]
 pub struct LogMessage {
     pub tunnel_id: i32,
@@ -128,5 +97,11 @@ pub struct TunnelConfig {
     pub http_proxy: Option<String>,
     pub log_level: String,
     pub force_tls: bool,
-    pub kcp_optimization: bool,
+
+    #[serde(default)]
+    pub extra_params: Option<String>,
+    #[serde(default)]
+    pub encryption: bool,
+    #[serde(default)]
+    pub compression: bool,
 }

@@ -1,0 +1,135 @@
+{
+  "adapterName": "chmlfrp-fnos-adapter",
+  "adapterVersion": "0.8.0-1.1.0",
+  "apiVersion": "1.1.0",
+  "upstream": {
+    "repo": "TechCat-Team/ChmlFrpLauncher",
+    "ref": "a11743d954bd7dd2967dbe0470b19eee94359fd9",
+    "baseline": "0.8.0",
+    "commandSurface": 45
+  },
+  "capabilities": {
+    "commands": {
+      "implemented": [
+        "start_frpc",
+        "stop_frpc",
+        "is_frpc_running",
+        "get_running_tunnels",
+        "get_persisted_running_tunnels",
+        "stop_orphan_process",
+        "is_tunnel_process_alive",
+        "set_process_guard_enabled",
+        "get_process_guard_enabled",
+        "add_guarded_process",
+        "add_guarded_custom_tunnel",
+        "remove_guarded_process",
+        "check_log_and_stop_guard",
+        "save_custom_tunnel",
+        "get_custom_tunnels",
+        "get_custom_tunnel_config",
+        "update_custom_tunnel",
+        "delete_custom_tunnel",
+        "start_custom_tunnel",
+        "stop_custom_tunnel",
+        "is_custom_tunnel_running",
+        "download_frpc",
+        "check_frpc_exists",
+        "get_download_url",
+        "get_frpc_directory",
+        "ping_host",
+        "get_ports",
+        "check_local_port",
+        "resolve_domain_to_ip",
+        "http_request",
+        "http_request_raw",
+        "save_credential",
+        "get_credential",
+        "clear_credential",
+        "credential_status",
+        "get_node_settings",
+        "set_node_settings",
+        "copy_background_image",
+        "copy_background_video",
+        "save_background_image",
+        "import_background_image_folder",
+        "get_background_video_path",
+        "clear_log_history"
+      ],
+      "noop": [
+        "fix_frpc_ini_tls",
+        "is_autostart_enabled",
+        "set_autostart",
+        "get_tunnel_auto_start",
+        "set_tunnel_auto_start",
+        "hide_window",
+        "show_window",
+        "quit_app",
+        "read_image_folder",
+        "get_frpc_status",
+        "is_ignoring_battery_optimizations",
+        "open_app_settings",
+        "set_update_installing"
+      ]
+    },
+    "events": [
+      "frpc-log",
+      "download-progress",
+      "download-result",
+      "tunnel-auto-restarted"
+    ],
+    "plugins": [
+      "dialog",
+      "fs",
+      "opener",
+      "updater",
+      "window",
+      "app",
+      "event"
+    ]
+  },
+  "uiFiles": {
+    "uiCrop": [
+      "src/App.tsx",
+      "src/components/pages/Settings/components/AppearanceSection.tsx",
+      "src/components/pages/Settings/components/SystemSection.tsx",
+      "src/components/dialogs/CloseConfirmDialog.tsx"
+    ],
+    "featureBranch": [
+      "src/components/Sidebar.tsx",
+      "src/components/App/hooks/useAppInitialization.ts",
+      "src/components/App/hooks/useTunnelNotifications.ts",
+      "src/components/dialogs/UpdateDialog.tsx",
+      "src/components/pages/Logs.tsx",
+      "src/components/pages/Settings/hooks/useBackgroundImage.ts",
+      "src/components/pages/Settings/hooks/useProcessGuard.ts",
+      "src/components/pages/Settings/index.tsx",
+      "src/components/pages/TunnelList/cache.ts",
+      "src/components/pages/TunnelList/hooks/useTunnelList.ts",
+      "src/components/pages/TunnelList/hooks/useTunnelProgress.ts",
+      "src/components/ui/chart.tsx",
+      "src/services/api.ts",
+      "src/services/frpcManager.ts",
+      "src/services/logStore.ts",
+      "src/services/updateService.ts",
+      "src/lib/sound.ts"
+    ]
+  },
+  "uiCropPatch": "adapters/v0.8.0/ui-crop.patch",
+  "uiConfig": {
+    "schemaVersion": 3,
+    "values": {
+      "titleBar": false,
+      "padTop": true,
+      "autostart": false,
+      "closeToTray": false,
+      "backgroundFolderImport": false
+    },
+    "desktopValues": {
+      "titleBar": true,
+      "padTop": false,
+      "autostart": true,
+      "closeToTray": true,
+      "backgroundFolderImport": true
+    }
+  }
+}
